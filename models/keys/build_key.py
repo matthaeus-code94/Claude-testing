@@ -26,7 +26,7 @@ W, H = 26.0, 21.85 # head
 NECK_W, NECK_L = 11.85, 9.35
 BLADE_W, BLADE_L = 8.4, 31.3
 CX = 1.55          # neck and blade sit off-centre
-LOOP, R_HOLE, R_LOOP = (1.4, H + 2.75), 2.9, 4.75
+LOOP, R_HOLE, R_LOOP = (1.5, H + 2.6), 3.15, 4.9
 DOT, R_DOT = (-8.7, 4.2), 1.72
 NOMINAL = LOOP[1] + R_LOOP + NECK_L + BLADE_L      # total length as modelled, 70.0
 LENGTH = float(next((a.split("=")[1] for a in sys.argv if a.startswith("--length=")), NOMINAL))
@@ -126,10 +126,12 @@ def groove(x, w, depth, y0, y1, face=1, v=False):
 # ---------- shared key body ----------
 def key_body(w, h, r, loop, r_hole, r_loop, cx, neck_w, neck_l, blade_w, blade_l, dot, r_dot):
     bow = rrect(-w / 2, 0, w / 2, h, r).union(Point(loop).buffer(r_loop, 32))
-    bow = bow.union(box(loop[0] - r_loop, h - 2, loop[0] + r_loop, loop[1] - 0.5))
+    # loop sides flare outwards into the head
+    bow = bow.union(Polygon([(loop[0] + sx * r_loop * a, y) for sx, a, y in
+                             ((-1, 1, loop[1]), (1, 1, loop[1]), (1, 1.15, h - 1), (-1, 1.15, h - 1))]))
     neck = box(cx - neck_w / 2, -neck_l, cx + neck_w / 2, 3)
     bow = bow.union(neck)
-    bow = bow.buffer(1.0, 8).buffer(-1.0, 8).buffer(-.35, 8).buffer(.35, 8)
+    bow = bow.buffer(1.3, 8).buffer(-1.3, 8).buffer(-.35, 8).buffer(.35, 8)
     bow = bow.difference(Point(loop).buffer(r_hole, 32)).difference(Point(dot).buffer(r_dot, 32))
     # blade with evenly spaced, equal-depth placeholder cuts on both edges
     y0, y1 = -neck_l + 2, -neck_l - blade_l
@@ -142,7 +144,7 @@ def key_body(w, h, r, loop, r_hole, r_loop, cx, neck_w, neck_l, blade_w, blade_l
             e = cx + side * hw
             blade = blade.difference(Polygon([(e + side * .1, c + .6 + d), (e - side * d, c + .5), (e - side * d, c - .5), (e + side * .1, c - .6 - d)]))
     blade = blade.buffer(-.12, 6).buffer(.24, 6).buffer(-.12, 6)
-    body = extrude(bow, -T / 2, T / 2, 0.28)
+    body = extrude(bow, -T / 2, T / 2, 0.38)
     boolean(body, "UNION", [extrude(blade, -TB / 2, TB / 2, 0.07)])
     yb = y1 - 1
     cuts = []
@@ -192,40 +194,36 @@ def finish(ob, name):
 
 # ---------- front: BKS ----------
 def add_front(k):
-    X = lambda p: (p - 442) * .0332
-    Y = lambda p: (590 - p) * .0455
-    P = lambda pts: [(X(a), Y(b)) for a, b in pts]
-    raised = []
-    # wavy frame that dips under the loop, plus the number strip
-    wave = [(100, 128), (290, 128), (345, 140), (400, 168), (450, 186), (500, 190), (545, 178), (600, 150), (660, 137), (800, 137)]
-    ls = LineString(P(wave))
-    pts = []                                   # Catmull-Rom smoothing of the wave
-    c = [Vector(p) for p in ls.coords]; c = [c[0]] + c + [c[-1]]
-    for i in range(1, len(c) - 2):
+    """Two sunken panels inside a raised rim, with raised marks standing on their floors."""
+    F = TOP - .3                                # panel floor
+    c = [Vector(p) for p in [(-12, 21.05), (-7, 21.05), (-4.2, 20.95), (-2.6, 20.3), (-1, 19.35), (.4, 18.8), (1.8, 18.65),
+                             (3.2, 18.95), (4.6, 19.8), (5.9, 20.6), (7.4, 20.95), (9, 21.0), (12, 21.0)]]
+    c = [c[0]] + c + [c[-1]]; pts = []
+    for i in range(1, len(c) - 2):              # Catmull-Rom smoothing of the wavy edge under the loop
         for t in [j / 10 for j in range(10)]:
             a, b, d, e = c[i - 1:i + 3]
             pts.append(tuple(.5 * (2 * b + (d - a) * t + (2 * a - 5 * b + 4 * d - e) * t * t + (3 * b - a - 3 * d + e) * t ** 3)))
-    panel = Polygon(pts + [(X(800), Y(137)), (X(800), Y(416)), (X(100), Y(416))]).buffer(-1).buffer(1, 10)
-    raised.append(ring(panel, .42))
-    strip = rrect(X(92), Y(566), X(802), Y(432), 1.1)
-    raised.append(ring(strip, .42))
+    panel = Polygon(pts + [(11.9, 21.0), (11.9, 7.45), (-11.9, 7.45), (-11.9, 21.05)]).buffer(-1.1).buffer(1.1, 12)
+    strip = rrect(-11.9, 1.25, 11.9, 6.95, 1.3).difference(Point(DOT).buffer(R_DOT + .25, 32))
+    boolean(k, "DIFFERENCE", [extrude(panel, F, TOP + 1), extrude(strip, F, TOP + 1)])
+    z = (F - .15, F + .28)
     # euro-cylinder pictogram
+    X, Y = lambda p: (p - 442) * .0332 - .2, lambda p: (590 - p) * .0455
+    P = lambda q: [(X(a), Y(b)) for a, b in q]
     cyl = Polygon(P([(182, 200), (226, 200), (226, 222), (250, 222), (250, 256), (238, 256), (238, 340), (250, 340), (250, 372),
                      (234, 372), (234, 398), (206, 398), (206, 372), (152, 372), (152, 340), (170, 340), (170, 256), (158, 256), (158, 222), (182, 222)]))
-    raised.append(ring(cyl, .3))
-    raised += [LineString(P([(166, 256), (242, 256)])).buffer(.15), LineString(P([(166, 340), (242, 340)])).buffer(.15)]
-    # registered mark ring and logo fan
-    rc = (X(246), Y(174))
-    raised.append(ring(Point(rc).buffer(1.0, 24), .24))
-    top = [(556 + 218 * t, 206 - 17 * math.sin(math.pi * t)) for t in [i / 16 for i in range(17)]]
-    bot = [(752 - 164 * t, 254 - 9 * math.sin(math.pi * t)) for t in [i / 16 for i in range(17)]]
-    raised.append(ring(Polygon(P(top + bot)), .3))
-    boolean(k, "UNION", [extrude(unary_union(raised), TOP - .2, TOP + .25, .05),
-                         text("BKS", SANSB, X(598), X(736), Y(241), 1.55, TOP - .2, TOP + .25),
-                         text("R", SANSB, rc[0] - .42, rc[0] + .42, rc[1] - .5, 1.0, TOP - .2, TOP + .25)])
+    raised = [ring(cyl, .3), LineString(P([(166, 256), (242, 256)])).buffer(.15), LineString(P([(166, 340), (242, 340)])).buffer(.15)]
+    # registered mark and BKS fan
+    rc = (-6.75, 19.15)
+    raised.append(ring(Point(rc).buffer(1.1, 24), .24))
+    n = [i / 16 for i in range(17)]
+    fan = [(3.9 + 7.5 * t, 17.55 + 1.2 * math.sin(math.pi * t)) for t in n] + [(10.2 - 5.2 * t, 15.45 + .15 * math.sin(math.pi * t)) for t in n]
+    raised.append(ring(Polygon(fan), .3))
+    boolean(k, "UNION", [extrude(unary_union(raised), *z, .05),
+                         text("BKS", SANSB, 5.05, 10.2, 16.05, 1.8, *z),
+                         text("R", SANSB, rc[0] - .45, rc[0] + .45, rc[1] - .5, 1.1, *z)])
     # stamped number (placeholder)
-    cuts = [text(ch, SANS, X(290 + i * 62), X(290 + i * 62 + 38), Y(516), 2.35, TOP - .25, TOP + .5) for i, ch in enumerate("XX0000")]
-    boolean(k, "DIFFERENCE", cuts)
+    boolean(k, "DIFFERENCE", [text(ch, SANS, -5.2 + i * 2.06, -3.95 + i * 2.06, 3.2, 2.45, F - .25, TOP + .5) for i, ch in enumerate("XX0000")])
 
 # ---------- back: locksmith ----------
 DOTS = {"D": "11110 10001 10001 10001 10001 10001 11110", "E": "11111 10000 10000 11110 10000 10000 11111",
@@ -244,12 +242,13 @@ def add_back(k):
     field = rrect(X(1650), Y(620), X(2150), Y(217), .5)
     boss = Point(dot).buffer(rd + .3, 32)
     boolean(k, "DIFFERENCE", [turn(extrude(field.difference(boss), F, TOP + 1))])
-    z = (F - .15, F + .34)
+    z = (F - .15, F + .38)
     x0 = X(1682)
-    parts = [text("Schlüsseldienst", SERIF, x0, X(2028), Y(308), 1.7, *z),
-             text("1180 Wien", SERIF, x0, X(1898), Y(376), 1.6, *z),
-             text("Währingerstr. 99", SERIF, x0, X(2008), Y(436), 1.6, *z),
-             text("Tel. 0650-777 30 10", SERIF, x0, X(2120), Y(506), 1.85, *z)]
+    lines = [("Schlüsseldienst", 2028, 309, 2.1), ("1180 Wien", 1898, 376, 1.95),
+             ("Währingerstr. 99", 2008, 436, 1.95), ("Tel. 0650-777 30 10", 2120, 506, 2.25)]
+    # two overlapping copies thicken the strokes; slightly different heights keep the union clean
+    parts = [text(t, SERIF, x0 + d, X(x1) - .1 + d, Y(b), cap, z[0] - d, z[1] - d * .2)
+             for t, x1, b, cap in lines for d in (0, .1)]
     # key pictogram with EDEN tag
     sh = [(2070, 325), (2070, 442), (2092, 442), (2100, 432), (2092, 422), (2102, 410), (2092, 400), (2104, 388),
           (2094, 376), (2104, 364), (2096, 352), (2106, 340), (2106, 325)]
@@ -257,7 +256,7 @@ def add_back(k):
     icon = unary_union([ring(icon, .2), ring(Point(X(2084), Y(272)).buffer(.42, 16), .17)])
     tag = box(X(2028), Y(444), X(2068), Y(338))
     parts += [extrude(icon, F - .15, F + .3, .03), extrude(tag, F - .15, F + .14),
-              text("EDEN", SANSB, X(2063), X(2063) + 4.4, Y(442), 1.3, F, F + .36, math.pi / 2)]
+              text("EDEN", SANSB, X(2063), X(2063) + 4.4, Y(442), 1.45, F, F + .38, math.pi / 2)]
     boolean(k, "UNION", [turn(p) for p in parts])
     # dot-peened code (placeholder)
     pts = []
@@ -308,7 +307,7 @@ def plain(name, col, metallic, rough, **kw):
     return m
 
 BRASS, BLUE = (.60, .47, .24, 1), (.0, .20, .42, 1)
-key = key_body(W, H, 2.2, LOOP, R_HOLE, R_LOOP, CX, NECK_W, NECK_L, BLADE_W, BLADE_L, DOT, R_DOT)
+key = key_body(W, H, 2.6, LOOP, R_HOLE, R_LOOP, CX, NECK_W, NECK_L, BLADE_W, BLADE_L, DOT, R_DOT)
 add_front(key); add_back(key)
 dot = gem("Key_Dot", DOT, R_DOT)
 size = Matrix.Scale(LENGTH / NOMINAL, 4)
@@ -369,7 +368,7 @@ key.data.materials[0] = worn; key.scale = (1, 1, 1)
 bpy.data.orphans_purge(do_recursive=True)
 
 # ---------- scene ----------
-key.location.z = TOP + .27
+key.location.z = TOP + .02
 bpy.ops.mesh.primitive_plane_add(size=900); table = bpy.context.object; table.name = "Table"
 tm = plain("White laminate", (.62, .60, .575, 1), 0, .42); table.data.materials.append(tm)
 n, l = tm.node_tree.nodes, tm.node_tree.links

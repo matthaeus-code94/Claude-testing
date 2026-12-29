@@ -10,7 +10,7 @@ One double-sided display replica modelled in Blender from reference photos: BKS 
 | `key.glb` | Web, AR or game engines (metres) |
 | `build_key.py` | Rebuilds everything: `pip install bpy shapely && python build_key.py` |
 
-**Size:** 70.0 x 26.0 x 2.8 mm. Proportions were measured in the photos; absolute size and thickness are estimates.
+**Size:** 70.0 x 26.0 x 2.6 mm. Proportions were measured in the photos; absolute size and thickness are estimates.
 To match a real key, measure it from loop to tip and run `python build_key.py --length=<mm>`.
 
 The teeth, grooves and stamped codes are generic placeholders, so this is not a working key.
