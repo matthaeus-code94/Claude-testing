@@ -1,13 +1,15 @@
-"""Builds two display replicas of cylinder keys in Blender (units: mm).
+"""Builds one double-sided display replica of a cylinder key in Blender (units: mm).
 
     pip install bpy shapely
-    python build_keys.py [--no-render | --draft] [--shots=hero,bows,front,back]
+    python build_key.py [--length=70.0] [--no-render | --draft] [--shots=front,back,angled]
 
-Axes: X = right, Y = towards the key-ring loop, Z = up out of the face.
+Front = BKS side, back = locksmith side. Proportions were measured in the photos; absolute
+size is an estimate, so pass the real key's total length (loop to tip) as --length.
+Axes: X = right, Y = towards the key-ring loop, Z = up out of the front.
 The bitting (teeth), keyway grooves and stamped codes are deliberately generic
-placeholders, so the models are visual replicas and not working keys.
+placeholders, so the model is a visual replica and not a working key.
 """
-import math, os, sys
+import math, os, sys, zipfile
 import bpy, bmesh
 from mathutils import Matrix, Vector
 from shapely.geometry import Point, Polygon, LineString, box
@@ -18,8 +20,16 @@ OUT = os.path.dirname(os.path.abspath(__file__))
 FONTS = "/usr/share/fonts/truetype/liberation/"
 SERIF, SANS = FONTS + "LiberationSerif-Bold.ttf", FONTS + "LiberationSans-Regular.ttf"
 SANSB = FONTS + "LiberationSans-Bold.ttf"
-T = 2.6            # bow thickness
-TB = 2.3           # blade thickness
+T = 2.5            # thickness (estimated)
+TB = 2.46          # blade thickness
+W, H = 26.0, 21.85 # head
+NECK_W, NECK_L = 11.85, 9.35
+BLADE_W, BLADE_L = 8.4, 31.3
+CX = 1.55          # neck and blade sit off-centre
+LOOP, R_HOLE, R_LOOP = (1.4, H + 2.75), 2.9, 4.75
+DOT, R_DOT = (-8.7, 4.2), 1.72
+NOMINAL = LOOP[1] + R_LOOP + NECK_L + BLADE_L      # total length as modelled, 70.0
+LENGTH = float(next((a.split("=")[1] for a in sys.argv if a.startswith("--length=")), NOMINAL))
 TOP = T / 2
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -180,13 +190,11 @@ def finish(ob, name):
     return ob
 
 
-# ---------- key 1: BKS ----------
-def build_bks():
+# ---------- front: BKS ----------
+def add_front(k):
     X = lambda p: (p - 442) * .0332
-    Y = lambda p: (590 - p) * .0452
+    Y = lambda p: (590 - p) * .0455
     P = lambda pts: [(X(a), Y(b)) for a, b in pts]
-    dot, rd = (X(178), Y(482)), 1.75
-    k = key_body(26, 21.7, 2.2, (1.55, 24.9), 2.7, 4.7, 1.6, 12, 9.7, 8.4, 31, dot, rd)
     raised = []
     # wavy frame that dips under the loop, plus the number strip
     wave = [(100, 128), (290, 128), (345, 140), (400, 168), (450, 186), (500, 190), (545, 178), (600, 150), (660, 137), (800, 137)]
@@ -198,69 +206,65 @@ def build_bks():
             a, b, d, e = c[i - 1:i + 3]
             pts.append(tuple(.5 * (2 * b + (d - a) * t + (2 * a - 5 * b + 4 * d - e) * t * t + (3 * b - a - 3 * d + e) * t ** 3)))
     panel = Polygon(pts + [(X(800), Y(137)), (X(800), Y(416)), (X(100), Y(416))]).buffer(-1).buffer(1, 10)
-    raised.append(ring(panel, .34))
+    raised.append(ring(panel, .42))
     strip = rrect(X(92), Y(566), X(802), Y(432), 1.1)
-    raised.append(ring(strip, .34))
+    raised.append(ring(strip, .42))
     # euro-cylinder pictogram
     cyl = Polygon(P([(182, 200), (226, 200), (226, 222), (250, 222), (250, 256), (238, 256), (238, 340), (250, 340), (250, 372),
                      (234, 372), (234, 398), (206, 398), (206, 372), (152, 372), (152, 340), (170, 340), (170, 256), (158, 256), (158, 222), (182, 222)]))
-    raised.append(ring(cyl, .22))
-    raised += [LineString(P([(166, 256), (242, 256)])).buffer(.11), LineString(P([(166, 340), (242, 340)])).buffer(.11)]
+    raised.append(ring(cyl, .3))
+    raised += [LineString(P([(166, 256), (242, 256)])).buffer(.15), LineString(P([(166, 340), (242, 340)])).buffer(.15)]
     # registered mark ring and logo fan
     rc = (X(246), Y(174))
-    raised.append(ring(Point(rc).buffer(1.0, 24), .18))
+    raised.append(ring(Point(rc).buffer(1.0, 24), .24))
     top = [(556 + 218 * t, 206 - 17 * math.sin(math.pi * t)) for t in [i / 16 for i in range(17)]]
     bot = [(752 - 164 * t, 254 - 9 * math.sin(math.pi * t)) for t in [i / 16 for i in range(17)]]
-    raised.append(ring(Polygon(P(top + bot)), .22))
-    boolean(k, "UNION", [extrude(unary_union(raised), TOP - .2, TOP + .16, .05),
-                         text("BKS", SANSB, X(598), X(736), Y(241), 1.55, TOP - .2, TOP + .15),
-                         text("R", SANSB, rc[0] - .42, rc[0] + .42, rc[1] - .5, 1.0, TOP - .2, TOP + .12)])
+    raised.append(ring(Polygon(P(top + bot)), .3))
+    boolean(k, "UNION", [extrude(unary_union(raised), TOP - .2, TOP + .25, .05),
+                         text("BKS", SANSB, X(598), X(736), Y(241), 1.55, TOP - .2, TOP + .25),
+                         text("R", SANSB, rc[0] - .42, rc[0] + .42, rc[1] - .5, 1.0, TOP - .2, TOP + .25)])
     # stamped number (placeholder)
-    cuts = [text(ch, SANS, X(290 + i * 62), X(290 + i * 62 + 38), Y(516), 2.35, TOP - .16, TOP + .5) for i, ch in enumerate("XX0000")]
+    cuts = [text(ch, SANS, X(290 + i * 62), X(290 + i * 62 + 38), Y(516), 2.35, TOP - .25, TOP + .5) for i, ch in enumerate("XX0000")]
     boolean(k, "DIFFERENCE", cuts)
-    # plain framed back (not visible in the photos)
-    back = rrect(-11.4, 1.1, 11.4, 17.6, 1.2)
-    boolean(k, "UNION", [extrude(ring(back, .34), -TOP - .16, -TOP + .2, .05)])
-    return finish(k, "Key_BKS"), gem("Key_BKS_Dot", dot, rd)
 
-
-# ---------- key 2: locksmith blank ----------
+# ---------- back: locksmith ----------
 DOTS = {"D": "11110 10001 10001 10001 10001 10001 11110", "E": "11111 10000 10000 11110 10000 10000 11111",
         "M": "10001 11011 10101 10101 10001 10001 10001", "O": "01110 10001 10001 10001 10001 10001 01110",
         "0": "01110 10001 10001 10001 10001 10001 01110"}
 
-def build_locksmith():
-    X = lambda p: (p - 1900) * .0414
-    Y = lambda p: (670 - p) * .0423
-    dot, rd = (X(2086), Y(578)), 1.55
-    k = key_body(24, 20.5, 1.8, (-1.2, 22.9), 2.7, 4.5, -1.35, 11.2, 8.6, 8.2, 29, dot, rd)
-    F = TOP - .3                                # floor of the recessed field
+def turn(ob):
+    """Half turn about Y: moves a part drawn face-up onto the back."""
+    ob.data.transform(Matrix.Rotation(math.pi, 4, "Y")); return ob
+
+def add_back(k):
+    X = lambda p: (p - 1900) * .0448
+    Y = lambda p: (670 - p) * .0450
+    dot, rd = (-DOT[0], DOT[1]), R_DOT       # drawn as seen from behind, then turned over
+    F = TOP - .38                               # floor of the recessed field
     field = rrect(X(1650), Y(620), X(2150), Y(217), .5)
     boss = Point(dot).buffer(rd + .3, 32)
-    boolean(k, "DIFFERENCE", [extrude(field.difference(boss), F, TOP + 1),
-                              extrude(rrect(-10.2, 2.1, 10.2, 18.4, .5).difference(boss), -TOP - 1, -F)])
-    z = (F - .15, F + .24)
+    boolean(k, "DIFFERENCE", [turn(extrude(field.difference(boss), F, TOP + 1))])
+    z = (F - .15, F + .34)
     x0 = X(1682)
-    parts = [text("Schlüsseldienst", SERIF, x0, X(2028), Y(308), 1.6, *z),
-             text("1180 Wien", SERIF, x0, X(1898), Y(376), 1.5, *z),
-             text("Währingerstr. 99", SERIF, x0, X(2008), Y(436), 1.5, *z),
-             text("Tel. 0650-777 30 10", SERIF, x0, X(2120), Y(506), 1.75, *z)]
+    parts = [text("Schlüsseldienst", SERIF, x0, X(2028), Y(308), 1.7, *z),
+             text("1180 Wien", SERIF, x0, X(1898), Y(376), 1.6, *z),
+             text("Währingerstr. 99", SERIF, x0, X(2008), Y(436), 1.6, *z),
+             text("Tel. 0650-777 30 10", SERIF, x0, X(2120), Y(506), 1.85, *z)]
     # key pictogram with EDEN tag
     sh = [(2070, 325), (2070, 442), (2092, 442), (2100, 432), (2092, 422), (2102, 410), (2092, 400), (2104, 388),
           (2094, 376), (2104, 364), (2096, 352), (2106, 340), (2106, 325)]
     icon = Point(X(2084), Y(292)).buffer(1.75, 32).union(Polygon([(X(a), Y(b)) for a, b in sh]))
     icon = unary_union([ring(icon, .2), ring(Point(X(2084), Y(272)).buffer(.42, 16), .17)])
     tag = box(X(2028), Y(444), X(2068), Y(338))
-    parts += [extrude(icon, F - .15, F + .2, .03), extrude(tag, F - .15, F + .1),
-              text("EDEN", SANSB, X(2063), X(2063) + 4.1, Y(442), 1.3, F, F + .26, math.pi / 2)]
-    boolean(k, "UNION", parts)
+    parts += [extrude(icon, F - .15, F + .3, .03), extrude(tag, F - .15, F + .14),
+              text("EDEN", SANSB, X(2063), X(2063) + 4.4, Y(442), 1.3, F, F + .36, math.pi / 2)]
+    boolean(k, "UNION", [turn(p) for p in parts])
     # dot-peened code (placeholder)
     pts = []
     for i, ch in enumerate("DEMO0000"):
         for r, row in enumerate(DOTS[ch].split()):
-            pts += [(X(1692) + i * 1.72 + c * .29, Y(546) - r * .36) for c, b in enumerate(row) if b == "1"]
-    boolean(k, "DIFFERENCE", [extrude(unary_union([Point(p).buffer(.115, 3) for p in pts]), F - .14, F + .5)])
-    return finish(k, "Key_Locksmith"), gem("Key_Locksmith_Dot", dot, rd)
+            pts += [(X(1692) + i * 1.86 + c * .31, Y(546) - r * .39) for c, b in enumerate(row) if b == "1"]
+    boolean(k, "DIFFERENCE", [turn(extrude(unary_union([Point(p).buffer(.125, 3) for p in pts]), F - .2, F + .5))])
 
 
 # ---------- materials ----------
@@ -303,36 +307,69 @@ def plain(name, col, metallic, rough, **kw):
     for k, v in kw.items(): b.inputs[k.replace("_", " ")].default_value = v
     return m
 
-BRASS, SILVER, BLUE = (.60, .455, .20, 1), (.58, .50, .34, 1), (.0, .20, .42, 1)
-k1, g1 = build_bks()
-k2, g2 = build_locksmith()
-k1.data.materials.append(metal("Worn brass", BRASS, (.34, .25, .11, 1), .27))
-k2.data.materials.append(metal("Worn nickel silver", SILVER, (.33, .27, .16, 1), .29))
-blue = plain("Blue dot", BLUE, 0, .08, Transmission_Weight=.35, Coat_Weight=1.0)
-for k, g in ((k1, g1), (k2, g2)):
-    g.data.materials.append(blue); g.parent = k
+BRASS, BLUE = (.60, .47, .24, 1), (.0, .20, .42, 1)
+key = key_body(W, H, 2.2, LOOP, R_HOLE, R_LOOP, CX, NECK_W, NECK_L, BLADE_W, BLADE_L, DOT, R_DOT)
+add_front(key); add_back(key)
+dot = gem("Key_Dot", DOT, R_DOT)
+size = Matrix.Scale(LENGTH / NOMINAL, 4)
+
+def copy(ob, name):
+    o = bpy.data.objects.new(name, ob.data.copy()); o.data.transform(ob.matrix_world); scene.collection.objects.link(o); return o
+
+def drop(ob, x=0, flip=False):
+    """Lay an object on the print bed (z = 0)."""
+    if flip: turn(ob)
+    ob.data.transform(Matrix.Translation((x, 0, -min(v.co.z for v in ob.data.vertices)))); return ob
+
+# one closed solid, dot fused in
+bpy.context.view_layer.update()
+solid = copy(key, "solid"); boolean(solid, "UNION", [copy(dot, "d")])
+slab = lambda z0, z1: extrude(box(-40, -80, 40, 60), z0, z1)
+halves = [boolean(copy(solid, "front half"), "DIFFERENCE", [slab(-9, 0)]), boolean(copy(solid, "back half"), "DIFFERENCE", [slab(0, 9)])]
+drop(halves[0], -15); drop(halves[1], 15, flip=True)
+prints = {"key_print": [drop(solid)], "key_print_halves": halves}
+for o in [solid, *halves]:
+    o.data.transform(size); finish(o, o.name)
+for o in (key, dot): o.data.transform(size)
+dot.location *= LENGTH / NOMINAL
+finish(key, "Key")
+key.data.materials.append(metal("Worn brass", BRASS, (.34, .25, .11, 1), .27))
+dot.data.materials.append(plain("Blue dot", BLUE, 0, .08, Transmission_Weight=.35, Coat_Weight=1.0))
+dot.parent = key
 
 # ---------- exports ----------
 def select(obs):
     for o in scene.objects: o.select_set(o in obs)
     bpy.context.view_layer.objects.active = obs[0]
 
-for k, fn in ((k1, "key_bks"), (k2, "key_locksmith")):
-    select([k]); bpy.ops.wm.stl_export(filepath=f"{OUT}/{fn}.stl", export_selected_objects=True, apply_modifiers=True)
-# GLB: metres, with plain PBR materials because procedural nodes do not export
-full = [o.data.materials[0] for o in (k1, k2)]
-k1.data.materials[0] = plain("Brass", BRASS, 1, .3); k2.data.materials[0] = plain("Nickel silver", SILVER, 1, .3)
-k1.location.x, k2.location.x = -16, 16
-for k in (k1, k2): k.location *= .001; k.scale = (.001,) * 3
-select([k1, g1, k2, g2])
-bpy.ops.export_scene.gltf(filepath=f"{OUT}/keys.glb", use_selection=True, export_apply=True)
-for k, m in zip((k1, k2), full): k.data.materials[0] = m; k.scale = (1, 1, 1)
-for m in [m for m in bpy.data.materials if not m.users]: bpy.data.materials.remove(m)
+def write_3mf(path, obs):
+    """3MF stores its unit, so slicers cannot misread the size."""
+    parts, items = "", ""
+    for i, o in enumerate(obs, 1):
+        o.data.calc_loop_triangles()
+        v = "".join(f'<vertex x="{p.co.x:.5f}" y="{p.co.y:.5f}" z="{p.co.z:.5f}"/>' for p in o.data.vertices)
+        t = "".join('<triangle v1="%d" v2="%d" v3="%d"/>' % tuple(q.vertices) for q in o.data.loop_triangles)
+        parts += f'<object id="{i}" name="{o.name}" type="model"><mesh><vertices>{v}</vertices><triangles>{t}</triangles></mesh></object>'
+        items += f'<item objectid="{i}"/>'
+    head = '<?xml version="1.0" encoding="UTF-8"?>'
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", head + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>')
+        z.writestr("_rels/.rels", head + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>')
+        z.writestr("3D/3dmodel.model", head + f'<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources>{parts}</resources><build>{items}</build></model>')
+
+for fn, obs in prints.items():
+    select(obs); bpy.ops.wm.stl_export(filepath=f"{OUT}/{fn}.stl", export_selected_objects=True, apply_modifiers=True)
+    write_3mf(f"{OUT}/{fn}.3mf", obs)
+for o in [solid, *halves]: bpy.data.objects.remove(o)
+# GLB: metres, with a plain PBR material because procedural nodes do not export
+worn = key.data.materials[0]; key.data.materials[0] = plain("Brass", BRASS, 1, .3); key.scale = (.001,) * 3
+select([key, dot])
+bpy.ops.export_scene.gltf(filepath=f"{OUT}/key.glb", use_selection=True, export_apply=True)
+key.data.materials[0] = worn; key.scale = (1, 1, 1)
+bpy.data.orphans_purge(do_recursive=True)
 
 # ---------- scene ----------
-REST = TOP + .17
-k1.location, k1.rotation_euler = (-17, 4, REST), (0, 0, math.radians(7))
-k2.location, k2.rotation_euler = (16, 3, REST), (0, 0, math.radians(-9))
+key.location.z = TOP + .27
 bpy.ops.mesh.primitive_plane_add(size=900); table = bpy.context.object; table.name = "Table"
 tm = plain("White laminate", (.62, .60, .575, 1), 0, .42); table.data.materials.append(tm)
 n, l = tm.node_tree.nodes, tm.node_tree.links
@@ -358,24 +395,23 @@ def camera(name, loc, target, lens=85, ortho=None):
     o = bpy.data.objects.new(name, c); o.location = loc
     d = Vector(target) - Vector(loc)
     o.rotation_euler = d.to_track_quat("-Z", "Y").to_euler(); scene.collection.objects.link(o); return o
-hero = camera("Cam hero", (12, -125, 150), (0, -6, 0), 80)
-close = camera("Cam bows", (6, -40, 105), (0, 13, 0), 70)
-topc = camera("Cam top", (0, -1.8, 300), (0, -1.8, 0), ortho=102)
-scene.camera = hero
+MID = (LOOP[1] + R_LOOP - NECK_L - BLADE_L) / 2
+angled = camera("Cam angled", (-55, -120, 150), (1, MID, 0), 95)
+top = camera("Cam top", (0, MID, 300), (0, MID, 0), ortho=78)
+scene.camera = angled
 r = scene.render; r.engine = "CYCLES"; scene.cycles.samples = 32; scene.cycles.use_denoising = True
-r.resolution_x, r.resolution_y = 1600, 1200
+r.resolution_x, r.resolution_y = 1100, 1500
 scene.view_settings.view_transform = "AgX"; scene.view_settings.look = "AgX - Medium High Contrast"
 
 bpy.ops.object.select_all(action="DESELECT")
 bpy.context.preferences.filepaths.save_version = 0
-bpy.ops.wm.save_as_mainfile(filepath=f"{OUT}/keys.blend")
+bpy.ops.wm.save_as_mainfile(filepath=f"{OUT}/key.blend")
 
 if "--no-render" not in sys.argv:
     os.makedirs(f"{OUT}/renders", exist_ok=True)
     def shot(cam, fn): scene.camera = cam; r.filepath = f"{OUT}/renders/{fn}.png"; bpy.ops.render.render(write_still=True)
     if "--draft" in sys.argv: scene.cycles.samples = 16; r.resolution_percentage = 45
-    only = next((a.split("=")[1].split(",") for a in sys.argv if a.startswith("--shots=")), ["hero", "bows", "front", "back"])
-    for name, cam in (("hero", hero), ("bows", close), ("front", topc), ("back", topc)):
-        for k in (k1, k2):
-            if name in ("front", "back"): k.rotation_euler = (0, math.pi if name == "back" else 0, 0)
+    only = next((a.split("=")[1].split(",") for a in sys.argv if a.startswith("--shots=")), ["angled", "front", "back"])
+    for name, cam in (("angled", angled), ("front", top), ("back", top)):
+        key.rotation_euler.y = math.pi if name == "back" else 0
         if name in only: shot(cam, name)
